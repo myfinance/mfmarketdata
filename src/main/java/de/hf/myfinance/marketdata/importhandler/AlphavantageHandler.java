@@ -8,6 +8,7 @@ import de.hf.myfinance.marketdata.webtools.WebRequest;
 import de.hf.myfinance.restmodel.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -62,11 +63,18 @@ public class AlphavantageHandler implements ImportHandler {
     private static final Integer NUMBER_OF_INSTRUMENTMETRICS2IMPORT = 5;
 
     protected static final String AUDIT_MSG_TYPE = "AlphavantageHandler_Event";
+    private final int sleepTimeBeforeRetry;
 
+    @Autowired
     public AlphavantageHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl) {
+        this(webRequest, auditService, dataReaderImpl, SLEEPTIMEBEFORERETRY);
+    }
+
+    public AlphavantageHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl, int sleepTimeBeforeRetry) {
         this.webRequest = webRequest;
         this.auditService = auditService;
         this.dataReaderImpl = dataReaderImpl;
+        this.sleepTimeBeforeRetry = sleepTimeBeforeRetry;
     }
 
     public Map<LocalDate, EndOfDayPrice> importPrices(Instrument security) {
@@ -240,54 +248,48 @@ public class AlphavantageHandler implements ImportHandler {
         List<Map<String, String>> annualReports = (List<Map<String, String>>) map.get("annualReports");
         List<Map<String, String>> quarterlyReports = (List<Map<String, String>>) map.get("quarterlyReports");
 
-        if (annualReports == null || annualReports.isEmpty()) {
+        boolean hasAnnual = annualReports != null && !annualReports.isEmpty();
+        boolean hasEnoughQuarterly = quarterlyReports != null && quarterlyReports.size() >= 4;
+        if (!hasAnnual && !hasEnoughQuarterly) {
             return returnvalue;
         }
 
         LocalDate newestAnnualDate = getNewestAnnualDate(annualReports);
         LocalDate newestQuarterlyDate = getNewestQuarterlyDate(quarterlyReports);
 
-        if (newestQuarterlyDate.isAfter(newestAnnualDate)) {
-
-            Optional<Map<String, String>> latestQuarterlyReport = quarterlyReports.stream()
-                    .filter(report -> LocalDate.parse(report.get("fiscalDateEnding")).equals(newestAnnualDate))
-                    .findFirst();
-            Map<String, String> report = latestQuarterlyReport.get();
-
-            returnvalue = setCurrency(symbol, returnvalue, report);
-            if(returnvalue.getFiscalEndDate() == null){
-                returnvalue.setFiscalEndDate(newestQuarterlyDate);
+        if (hasEnoughQuarterly && newestQuarterlyDate.isAfter(newestAnnualDate)) {
+            Optional<Map<String, String>> latestQuarterlyReport = findReportByDate(quarterlyReports, newestQuarterlyDate);
+            if (latestQuarterlyReport.isPresent()) {
+                Map<String, String> report = latestQuarterlyReport.get();
+                returnvalue = setCurrency(symbol, returnvalue, report);
+                if (returnvalue.getFiscalEndDate() == null) {
+                    returnvalue.setFiscalEndDate(newestQuarterlyDate);
+                }
+                applyBalanceFields(returnvalue, report);
             }
-
-            returnvalue.setTotalAssets(extractDoubleValueFromReport(report, "totalAssets"));
-            returnvalue.setTotalLiabilities(extractDoubleValueFromReport(report, "totalLiabilities"));
-            returnvalue.setShortLongTermDebtTotal(extractDoubleValueFromReport(report, "shortLongTermDebtTotal"));
-            returnvalue.setTotalCash(extractDoubleValueFromReport(report, "cashAndCashEquivalentsAtCarryingValue"));
-            returnvalue.setGoodwill(extractDoubleValueFromReport(report, "goodwill"));
-            returnvalue.setTotalEquity(extractDoubleValueFromReport(report, "totalShareholderEquity"));
-            returnvalue.setCurrentLiabilities(extractDoubleValueFromReport(report, "totalCurrentLiabilities"));
-        } else {
-            Optional<Map<String, String>> latestAnnualReport = annualReports.stream()
-                    .filter(report -> LocalDate.parse(report.get("fiscalDateEnding")).equals(newestAnnualDate))
-                    .findFirst();
-
+        } else if (hasAnnual) {
+            Optional<Map<String, String>> latestAnnualReport = findReportByDate(annualReports, newestAnnualDate);
             if (latestAnnualReport.isPresent()) {
                 Map<String, String> report = latestAnnualReport.get();
                 returnvalue = setCurrency(symbol, returnvalue, report);
-                if(returnvalue.getFiscalEndDate() == null){
+                if (returnvalue.getFiscalEndDate() == null) {
                     returnvalue.setFiscalEndDate(newestAnnualDate);
                 }
-                returnvalue.setTotalAssets(extractDoubleValueFromReport(report, "totalAssets"));
-                returnvalue.setTotalLiabilities(extractDoubleValueFromReport(report, "totalLiabilities")); 
-                returnvalue.setShortLongTermDebtTotal(extractDoubleValueFromReport(report, "shortLongTermDebtTotal")); 
-                returnvalue.setTotalCash(extractDoubleValueFromReport(report, "cashAndCashEquivalentsAtCarryingValue"));
-                returnvalue.setGoodwill(extractDoubleValueFromReport(report, "goodwill"));
-                returnvalue.setTotalEquity(extractDoubleValueFromReport(report, "totalShareholderEquity"));
-                returnvalue.setCurrentLiabilities(extractDoubleValueFromReport(report, "totalCurrentLiabilities"));
+                applyBalanceFields(returnvalue, report);
             }
         }
 
         return returnvalue;
+    }
+
+    private void applyBalanceFields(SecurityMetrics target, Map<String, String> report) {
+        target.setTotalAssets(extractDoubleValueFromReport(report, "totalAssets"));
+        target.setTotalLiabilities(extractDoubleValueFromReport(report, "totalLiabilities"));
+        target.setShortLongTermDebtTotal(extractDoubleValueFromReport(report, "shortLongTermDebtTotal"));
+        target.setTotalCash(extractDoubleValueFromReport(report, "cashAndCashEquivalentsAtCarryingValue"));
+        target.setGoodwill(extractDoubleValueFromReport(report, "goodwill"));
+        target.setTotalEquity(extractDoubleValueFromReport(report, "totalShareholderEquity"));
+        target.setCurrentLiabilities(extractDoubleValueFromReport(report, "totalCurrentLiabilities"));
     }
 
     private SecurityMetrics importCashFlowView(SecurityMetrics securityMetrics, String symbol) {
@@ -302,52 +304,52 @@ public class AlphavantageHandler implements ImportHandler {
         List<Map<String, String>> annualReports = (List<Map<String, String>>) map.get("annualReports");
         List<Map<String, String>> quarterlyReports = (List<Map<String, String>>) map.get("quarterlyReports");
 
-        if (annualReports == null || annualReports.isEmpty()) {
+        boolean hasAnnual = annualReports != null && !annualReports.isEmpty();
+        boolean hasEnoughQuarterly = quarterlyReports != null && quarterlyReports.size() >= 4;
+        if (!hasAnnual && !hasEnoughQuarterly) {
             return returnvalue;
         }
 
         LocalDate newestAnnualDate = getNewestAnnualDate(annualReports);
         LocalDate newestQuarterlyDate = getNewestQuarterlyDate(quarterlyReports);
-        Map<String, String> newestAnnualReport = new HashMap<>();
-        var reportOptional = annualReports.stream()
-                    .filter(report -> LocalDate.parse(report.get("fiscalDateEnding")).equals(newestAnnualDate))
-                    .findFirst();
-        if (reportOptional.isPresent()) {
-            newestAnnualReport = reportOptional.get();
-            returnvalue.setHasDividendsOrBuyBacks(getHasDividendsOrBuyBacks(newestAnnualReport));
+        Optional<Map<String, String>> newestAnnualReportOpt = hasAnnual
+                ? findReportByDate(annualReports, newestAnnualDate)
+                : Optional.empty();
+        if (newestAnnualReportOpt.isPresent()) {
+            returnvalue.setHasDividendsOrBuyBacks(getHasDividendsOrBuyBacks(newestAnnualReportOpt.get()));
         }
 
-        if (newestQuarterlyDate.isAfter(newestAnnualDate)) {
-
-            var latestQuarterlyReport = quarterlyReports.stream()
-                    .filter(report -> LocalDate.parse(report.get("fiscalDateEnding")).equals(newestAnnualDate))
-                    .findFirst().get();
-
-            returnvalue = setCurrency(symbol, returnvalue, latestQuarterlyReport);
-
-            List<Map<String, String>> latest4Reports = getLatest4Reports(quarterlyReports);
-            if(returnvalue.getFiscalEndDate() == null){
+        if (hasEnoughQuarterly && newestQuarterlyDate.isAfter(newestAnnualDate)) {
+            Optional<Map<String, String>> latestQuarterlyReport = findReportByDate(quarterlyReports, newestQuarterlyDate);
+            if (latestQuarterlyReport.isPresent()) {
+                returnvalue = setCurrency(symbol, returnvalue, latestQuarterlyReport.get());
+                List<Map<String, String>> latest4Reports = getLatest4Reports(quarterlyReports);
+                if (returnvalue.getFiscalEndDate() == null) {
                     returnvalue.setFiscalEndDate(newestQuarterlyDate);
+                }
+                returnvalue.setOperatingCashflow(extractAndAggragateValueFromLast4Reports(latest4Reports, "operatingCashflow"));
+                returnvalue.setCapitalExpenditures(extractAndAggragateValueFromLast4Reports(latest4Reports, "capitalExpenditures"));
             }
-            returnvalue.setOperatingCashflow(extractAndAggragateValueFromLast4Reports(latest4Reports, "operatingCashflow"));
-            returnvalue.setCapitalExpenditures(extractAndAggragateValueFromLast4Reports(latest4Reports, "capitalExpenditures"));
-        } else {
+        } else if (newestAnnualReportOpt.isPresent()) {
+            Map<String, String> newestAnnualReport = newestAnnualReportOpt.get();
             returnvalue = setCurrency(symbol, returnvalue, newestAnnualReport);
-            if(returnvalue.getFiscalEndDate() == null){
+            if (returnvalue.getFiscalEndDate() == null) {
                 returnvalue.setFiscalEndDate(newestAnnualDate);
             }
             returnvalue.setOperatingCashflow(extractDoubleValueFromReport(newestAnnualReport, "operatingCashflow"));
-            returnvalue.setCapitalExpenditures(extractDoubleValueFromReport(newestAnnualReport, "capitalExpenditures")); 
+            returnvalue.setCapitalExpenditures(extractDoubleValueFromReport(newestAnnualReport, "capitalExpenditures"));
         }
-        
-        Map<Integer, Double> historicalFCF = new HashMap<>();
-        annualReports.forEach(report -> {
-            var date = LocalDate.parse(report.get("fiscalDateEnding"));
-            var operatingCashflow = extractDoubleValueFromReport(report, "operatingCashflow");
-            var capitalExpenditures = extractDoubleValueFromReport(report, "capitalExpenditures");
-            historicalFCF.put(date.getYear(), operatingCashflow-capitalExpenditures);
-        });
-        returnvalue.setHistoricalFreeCashflow(historicalFCF);
+
+        if (hasAnnual) {
+            Map<Integer, Double> historicalFCF = new HashMap<>();
+            annualReports.forEach(report -> {
+                var date = LocalDate.parse(report.get("fiscalDateEnding"));
+                var operatingCashflow = extractDoubleValueFromReport(report, "operatingCashflow");
+                var capitalExpenditures = extractDoubleValueFromReport(report, "capitalExpenditures");
+                historicalFCF.put(date.getYear(), operatingCashflow - capitalExpenditures);
+            });
+            returnvalue.setHistoricalFreeCashflow(historicalFCF);
+        }
 
         return returnvalue;
     }
@@ -373,10 +375,12 @@ public class AlphavantageHandler implements ImportHandler {
         var retryCount = 0;
         while(map==null && retryCount<MAXRETRYCOUNT){
             //wait before request - only 1 per second allowed
-            try {
-                Thread.sleep(SLEEPTIMEBEFORERETRY); 
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            if (sleepTimeBeforeRetry > 0) {
+                try {
+                    Thread.sleep(sleepTimeBeforeRetry); 
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
             map = webRequest.getJsonMapFromUrl(url);
             if( map!=null && map.get("symbol") == null && map.get("Symbol") == null) {
@@ -406,68 +410,72 @@ public class AlphavantageHandler implements ImportHandler {
         List<Map<String, String>> annualReports = (List<Map<String, String>>) map.get("annualReports");
         List<Map<String, String>> quarterlyReports = (List<Map<String, String>>) map.get("quarterlyReports");
 
-        if (annualReports == null || annualReports.isEmpty()) {
+        boolean hasAnnual = annualReports != null && !annualReports.isEmpty();
+        boolean hasEnoughQuarterly = quarterlyReports != null && quarterlyReports.size() >= 4;
+        if (!hasAnnual && !hasEnoughQuarterly) {
             return returnvalue;
         }
 
         LocalDate newestAnnualDate = getNewestAnnualDate(annualReports);
         LocalDate newestQuarterlyDate = getNewestQuarterlyDate(quarterlyReports);
 
-        if (newestQuarterlyDate.isAfter(newestAnnualDate)) {
-
-            var latestQuarterlyReport = quarterlyReports.stream()
-                    .filter(report -> LocalDate.parse(report.get("fiscalDateEnding")).equals(newestAnnualDate))
-                    .findFirst().get();
-
-            returnvalue = setCurrency(symbol, returnvalue, latestQuarterlyReport);
-
-            List<Map<String, String>> latest4Reports = getLatest4Reports(quarterlyReports);
-            if(returnvalue.getFiscalEndDate() == null){
+        if (hasEnoughQuarterly && newestQuarterlyDate.isAfter(newestAnnualDate)) {
+            Optional<Map<String, String>> latestQuarterlyReport = findReportByDate(quarterlyReports, newestQuarterlyDate);
+            if (latestQuarterlyReport.isPresent()) {
+                returnvalue = setCurrency(symbol, returnvalue, latestQuarterlyReport.get());
+                List<Map<String, String>> latest4Reports = getLatest4Reports(quarterlyReports);
+                if (returnvalue.getFiscalEndDate() == null) {
                     returnvalue.setFiscalEndDate(newestQuarterlyDate);
+                }
+                returnvalue.setRevenue(extractAndAggragateValueFromLast4Reports(latest4Reports, "totalRevenue"));
+                returnvalue.setEbit(extractAndAggragateValueFromLast4Reports(latest4Reports, "ebit"));
+                returnvalue.setEbitda(extractAndAggragateValueFromLast4Reports(latest4Reports, "ebitda"));
+                returnvalue.setGrossProfit(extractAndAggragateValueFromLast4Reports(latest4Reports, "grossProfit"));
+                returnvalue.setOperatingIncome(extractAndAggragateValueFromLast4Reports(latest4Reports, "operatingIncome"));
             }
-            returnvalue.setRevenue(extractAndAggragateValueFromLast4Reports(latest4Reports, "totalRevenue"));
-            returnvalue.setEbit(extractAndAggragateValueFromLast4Reports(latest4Reports, "ebit"));
-            returnvalue.setEbitda(extractAndAggragateValueFromLast4Reports(latest4Reports, "ebitda"));
-            returnvalue.setGrossProfit(extractAndAggragateValueFromLast4Reports(latest4Reports, "grossProfit"));
-            returnvalue.setOperatingIncome(extractAndAggragateValueFromLast4Reports(latest4Reports, "operatingIncome"));
-        } else {
-            Optional<Map<String, String>> latestAnnualReport = annualReports.stream()
-                    .filter(report -> LocalDate.parse(report.get("fiscalDateEnding")).equals(newestAnnualDate))
-                    .findFirst();
-
+        } else if (hasAnnual) {
+            Optional<Map<String, String>> latestAnnualReport = findReportByDate(annualReports, newestAnnualDate);
             if (latestAnnualReport.isPresent()) {
                 Map<String, String> report = latestAnnualReport.get();
                 returnvalue = setCurrency(symbol, returnvalue, report);
-                if(returnvalue.getFiscalEndDate() == null){
+                if (returnvalue.getFiscalEndDate() == null) {
                     returnvalue.setFiscalEndDate(newestAnnualDate);
                 }
                 returnvalue.setRevenue(extractDoubleValueFromReport(report, "totalRevenue"));
                 returnvalue.setEbit(extractDoubleValueFromReport(report, "ebit"));
                 returnvalue.setEbitda(extractDoubleValueFromReport(report, "ebitda"));
-                returnvalue.setGrossProfit(extractDoubleValueFromReport(report, "grossProfit"));   
-                returnvalue.setOperatingIncome(extractDoubleValueFromReport(report, "operatingIncome"));                                                                                 
+                returnvalue.setGrossProfit(extractDoubleValueFromReport(report, "grossProfit"));
+                returnvalue.setOperatingIncome(extractDoubleValueFromReport(report, "operatingIncome"));
             }
         }
 
-        Map<Integer, Double> historicalRevenue = new HashMap<>();
-        Map<Integer, Double> historicalNetIncome = new HashMap<>();
-        Map<Integer, Double> historicalOperatingIncome = new HashMap<>();
-        annualReports.forEach(report -> {
-            var date = LocalDate.parse(report.get("fiscalDateEnding"));
-            historicalRevenue.put(date.getYear(), extractDoubleValueFromReport(report, "totalRevenue"));
-            historicalNetIncome.put(date.getYear(), extractDoubleValueFromReport(report, "netIncome"));
-            historicalOperatingIncome.put(date.getYear(), extractDoubleValueFromReport(report, "operatingIncome"));
-        });
-        
-        returnvalue.setHistoricalRevenue(historicalRevenue);
-        returnvalue.setHistoricalNetIncome(historicalNetIncome);
-        if (historicalOperatingIncome.size() >= 2) {
-            List<Integer> sortedYears = new ArrayList<>(historicalOperatingIncome.keySet());
-            sortedYears.sort(Comparator.reverseOrder());
-            Integer secondNewestYear = sortedYears.get(1);
-            returnvalue.setOperatingIncomeLastYear(historicalOperatingIncome.get(secondNewestYear));
-        } 
+        if (hasAnnual) {
+            Map<Integer, Double> historicalRevenue = new HashMap<>();
+            Map<Integer, Double> historicalNetIncome = new HashMap<>();
+            Map<Integer, Double> historicalOperatingIncome = new HashMap<>();
+            annualReports.forEach(report -> {
+                var date = LocalDate.parse(report.get("fiscalDateEnding"));
+                historicalRevenue.put(date.getYear(), extractDoubleValueFromReport(report, "totalRevenue"));
+                historicalNetIncome.put(date.getYear(), extractDoubleValueFromReport(report, "netIncome"));
+                historicalOperatingIncome.put(date.getYear(), extractDoubleValueFromReport(report, "operatingIncome"));
+            });
+
+            returnvalue.setHistoricalRevenue(historicalRevenue);
+            returnvalue.setHistoricalNetIncome(historicalNetIncome);
+            if (historicalOperatingIncome.size() >= 2) {
+                List<Integer> sortedYears = new ArrayList<>(historicalOperatingIncome.keySet());
+                sortedYears.sort(Comparator.reverseOrder());
+                Integer secondNewestYear = sortedYears.get(1);
+                returnvalue.setOperatingIncomeLastYear(historicalOperatingIncome.get(secondNewestYear));
+            }
+        }
         return returnvalue;
+    }
+
+    private Optional<Map<String, String>> findReportByDate(List<Map<String, String>> reports, LocalDate targetDate) {
+        return reports.stream()
+                .filter(report -> LocalDate.parse(report.get("fiscalDateEnding")).equals(targetDate))
+                .findFirst();
     }
 
     private SecurityMetrics setCurrency(String symbol, SecurityMetrics securityMetrics,
@@ -518,11 +526,13 @@ public class AlphavantageHandler implements ImportHandler {
     }
 
     private LocalDate getNewestAnnualDate(List<Map<String, String>> annualReports) {
-        LocalDate newestAnnualDate = annualReports.stream()
+        if (annualReports == null || annualReports.isEmpty()) {
+            return LocalDate.MIN;
+        }
+        return annualReports.stream()
                 .map(report -> LocalDate.parse(report.get("fiscalDateEnding")))
                 .max(LocalDate::compareTo)
                 .orElse(LocalDate.MIN);
-        return newestAnnualDate;
     }
 
     private SecurityMetrics importOverview(SecurityMetrics securityMetrics, String symbol) {
@@ -530,9 +540,15 @@ public class AlphavantageHandler implements ImportHandler {
         String url = SECURITYMETRICS_OVERVIEW_URLPREFIX + symbol + SECURITYMETRICS_URLPOSTFIX;
         Map<String, Object> map = loadData(url);
         if (map != null && !map.isEmpty()) {
-            returnvalue.setCurrencyCode(map.get("Currency").toString());
-            returnvalue.setSector(map.get("Sector").toString());
-            returnvalue.setCountry(map.get("Country").toString());
+            if (map.get("Currency") != null) {
+                returnvalue.setCurrencyCode(map.get("Currency").toString());
+            }
+            if (map.get("Sector") != null) {
+                returnvalue.setSector(map.get("Sector").toString());
+            }
+            if (map.get("Country") != null) {
+                returnvalue.setCountry(map.get("Country").toString());
+            }
             returnvalue.setDividendPerShare(extractDoubleValue("DividendPerShare", map));
             returnvalue.setEps(extractDoubleValue("EPS", map));
             returnvalue.setSharesOutstanding(extractDoubleValue("SharesOutstanding", map));

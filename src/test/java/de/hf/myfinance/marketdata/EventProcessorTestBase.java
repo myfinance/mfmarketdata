@@ -10,10 +10,12 @@ import de.hf.myfinance.marketdata.importhandler.PolygonHandler;
 import de.hf.myfinance.marketdata.persistence.DataReaderImpl;
 import de.hf.myfinance.marketdata.persistence.repositories.EndOfDayPricesRepository;
 import de.hf.myfinance.marketdata.persistence.repositories.InstrumentRepository;
+import de.hf.myfinance.marketdata.persistence.repositories.SecurityMetricsRepository;
 import de.hf.myfinance.marketdata.service.MarketDataService;
 import de.hf.myfinance.marketdata.webtools.WebRequest;
 import de.hf.myfinance.restmodel.EndOfDayPrices;
 import de.hf.myfinance.restmodel.Instrument;
+import de.hf.myfinance.restmodel.SecurityMetrics;
 import de.hf.testhelper.MongoDbTestBase;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockito.Mock;
@@ -41,6 +43,9 @@ public class EventProcessorTestBase extends MongoDbTestBase {
 
     @Autowired
     EndOfDayPricesRepository endOfDayPricesRepository;
+
+    @Autowired
+    SecurityMetricsRepository securityMetricsRepository;
 
 
     @Autowired
@@ -73,20 +78,27 @@ public class EventProcessorTestBase extends MongoDbTestBase {
     @Qualifier("saveEndOfDayPriceProcessor")
     protected Consumer<Event<String, EndOfDayPrices>> saveEndOfDayPriceProcessor;
 
+    @Autowired
+    @Qualifier("saveSecurityMetricsProcessor")
+    protected Consumer<Event<String, SecurityMetrics>> saveSecurityMetricsProcessor;
+
     String instrumentProcessorBindingName = "saveInstrumentProcessor-in-0";
     String endOfDayPriceProcessorBindingName = "savePricesProcessor-in-0";
 
 
     @BeforeEach
     void setupDb() {
-        ImportHandler alphavantageHandler = new AlphavantageHandler(webRequestMock, auditService, dataReaderImpl);
+        ImportHandler alphavantageHandler = new AlphavantageHandler(webRequestMock, auditService, dataReaderImpl, 0);
         ImportHandler polygonHandler = new PolygonHandler(webRequestTest, auditService, dataReaderImpl);
         marketDataService = new MarketDataService(dataReaderImpl, alphavantageHandler, polygonHandler, priceUpdateEventHandler, securityMetricsImportedEventHandler, auditService);
 
         instrumentRepository.deleteAll().block();
         endOfDayPricesRepository.deleteAll().block();
+        securityMetricsRepository.deleteAll().block();
         purgeMessages(instrumentProcessorBindingName);
         purgeMessages(endOfDayPriceProcessorBindingName);
+        purgeMessages("pricesupdated-out-0");
+        purgeMessages("securitymetricsupdated-out-0");
     }
 
     protected void purgeMessages(String bindingName) {

@@ -152,7 +152,15 @@ public class MarketDataService {
     }
 
     private Mono<SecurityMetrics> importSecurityMetrics4Instrument(Instrument instrument) {
-        return Mono.just(alphavantageHandler.importSecurityMetrics(instrument))
+        SecurityMetrics imported = alphavantageHandler.importSecurityMetrics(instrument);
+        if (imported == null || imported.getFiscalEndDate() == null) {
+            auditService.saveMessage(
+                    "Skipping security metrics import for " + instrument.getBusinesskey()
+                            + ": no valid quarterly (>=4) or annual report available",
+                    Severity.WARN, AUDIT_MSG_TYPE);
+            return Mono.empty();
+        }
+        return Mono.just(imported)
             .flatMap(this::setCurrencykey)
             .flatMap(this::approveSecurityMetrics);
     }

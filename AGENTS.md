@@ -32,9 +32,9 @@ Reactive Java 17 / Spring Boot 3.1.4 microservice (`port: 30033`, MongoDB: `mark
   - `mflog-out-0` → `logStream`
 
 ## Build & Test
-- **Tests**: 6 test files in `src/test/java/de/hf/myfinance/marketdata/` (JUnit 5, `@SpringBootTest`, Mockito, Testcontainers MongoDB via `MongoDbTestBase`, Spring Cloud Stream Test Binder, `WebRequestTestImpl` stub). Requires Docker/OrbStack running.
+- **Tests**: 7 test files (12 tests) in `src/test/java/de/hf/myfinance/marketdata/` (JUnit 5, `@SpringBootTest`, Mockito, Testcontainers MongoDB via `MongoDbTestBase`, Spring Cloud Stream Test Binder, `WebRequestTestImpl` stub). Requires Docker/OrbStack running.
 - **Commands**:
-  - Test: `mvn clean test -s settings.xml` (add `-Djacoco=true` for coverage)
+  - Test: `mvn clean test` (uses default `~/.m2/settings.xml`; avoid repo `settings.xml` which references legacy `.73` Nexus IP; add `-Djacoco=true` for coverage)
   - Image: `jib-maven-plugin` → `holgerfischer/myfinance-mfmarketdata:${project.version}`
 
 ## Specs & Maintenance

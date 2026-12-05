@@ -1,14 +1,16 @@
 # Spec: Security Metrics (Fundamentals) Import
 
 ## Scope
-Importing fundamental financial data for equities from Alpha Vantage (`OVERVIEW`, `CASH_FLOW`, `INCOME_STATEMENT`, `BALANCE_SHEET`), resolving currency keys, and storing/emitting `SecurityMetrics` for `mfsecuritymetrics`.
+Raw fundamental data import for equities from Alpha Vantage (`OVERVIEW`, `CASH_FLOW`, `INCOME_STATEMENT`, `BALANCE_SHEET`), resolving `currencyCode` → `currencyKey`, and emitting `securitymetricsupdated` for downstream processing.
+
+> **Service Boundary:** `mfmarketdata` is a pure raw importer. Comparing `fiscalEndDate` against previously stored metrics (skip if equal/older, reset if currency changed, merge missing fields if newer & same currency) is owned by `mfsecuritymetrics`.
 
 ## Contracts
 - **Trigger (RabbitMQ):** `loadNewMarketDataProcessor-in-0` ← `loadNewMarketData`
   - `Event(START, SECURITYMETRICS, "all" | null)` → `MarketDataService.importSecurityMetrics()`
   - `Event(START, SECURITYMETRICS, <businesskey>)` → `MarketDataService.importSecurityMetrics4InstrumentKey(key)`
 - **Outbound (RabbitMQ):** `securitymetricsupdated-out-0` → `securitymetricsupdated` (`Event(CREATE, businesskey, SecurityMetrics)`)
-- **Inbound Persistence (RabbitMQ):** `saveSecurityMetricsProcessor-in-0` ← `securitymetricsupdated` (`saveSecuritymetricsGroup`) → replaces document in collection `SecurityMetrics`.
+- **Inbound Persistence (RabbitMQ):** `saveSecurityMetricsProcessor-in-0` ← `securitymetricsupdated` (`saveSecuritymetricsGroup`) → upserts document in collection `SecurityMetrics` (used to track `lastUpdateTs` for import scheduling).
 
 ## Requirements
 
@@ -17,21 +19,33 @@ Importing fundamental financial data for equities from Alpha Vantage (`OVERVIEW`
 - **When** `importSecurityMetrics()` runs
 - **Then** only instruments with `EQUITYSYMBOLS` and `SOURCEOFSECURITYMETRICS` equal to `"ALPHAVANTAGE"` or `"all"` are considered, selecting up to `5` unimported plus up to `5` oldest-updated instruments.
 
-### REQ-MET-02: Multi-Endpoint Fundamental Aggregation
-- **Given** an `EQUITY` instrument with at least one equity symbol
-- **When** `AlphavantageHandler.importSecurityMetrics` runs
-- **Then** it fetches `OVERVIEW`, `CASH_FLOW`, `INCOME_STATEMENT`, and `BALANCE_SHEET` (retrying up to `3` times with a `5s` pause between requests) and populates TTM/latest figures, historical revenue/net income/FCF maps, and `hasDividendsOrBuyBacks`.
+### REQ-MET-02: Quarterly vs. Annual Report Selection & TTM Aggregation
+- **Given** Alpha Vantage `CASH_FLOW`, `INCOME_STATEMENT`, and `BALANCE_SHEET` responses for an equity
+- **When** `newestQuarterlyDate` is after `newestAnnualDate` **and** at least **4 quarterly reports** are available
+- **Then**:
+  - `fiscalEndDate` is set to `newestQuarterlyDate` (using the quarterly report matching `newestQuarterlyDate`).
+  - The 7 flow metrics are summed across the latest 4 quarterly reports (TTM):
+    - Cash Flow: `operatingCashflow`, `capitalExpenditures`
+    - Income Statement: `revenue` (`totalRevenue`), `ebit`, `ebitda`, `grossProfit`, `operatingIncome`
+  - Balance Sheet point-in-time metrics (`totalAssets`, `totalLiabilities`, `shortLongTermDebtTotal`, `totalCash`, `goodwill`, `totalEquity`, `currentLiabilities`) are taken from the latest quarterly report (`newestQuarterlyDate`).
+- **When** `newestQuarterlyDate` is not after `newestAnnualDate`, **or** fewer than 4 quarterly reports are available
+- **Then** the latest **annual report** (`newestAnnualDate`) is used for all flow and balance-sheet fields and `fiscalEndDate`.
+- **When** neither `>= 4` quarterly reports nor any annual report is available (resulting in no `fiscalEndDate`)
+- **Then** the instrument is **skipped** and **no** `securitymetricsupdated` event is emitted.
 
-### REQ-MET-03: Currency Key Resolution & Approval
-- **Given** imported `SecurityMetrics` with a `currencyCode`
-- **When** `MarketDataService` resolves the currency
-- **Then** it looks up the matching `CURRENCY` instrument to set `currencyKey` (failing with `MFMsgKey.UNKNOWN_INSTRUMENT_EXCEPTION` if missing), sets `lastUpdateTs`, and emits `securitymetricsupdated`.
+### REQ-MET-03: Overview, Historical Maps & Currency Resolution
+- **Given** a valid imported `SecurityMetrics` with `fiscalEndDate` and `currencyCode`
+- **When** `MarketDataService` completes the import
+- **Then**:
+  - `OVERVIEW` populates `currencyCode`, `sector`, `country`, `dividendPerShare`, `eps`, `sharesOutstanding`, `beta`.
+  - Annual reports populate `historicalFreeCashflow`, `historicalRevenue`, `historicalNetIncome`, `operatingIncomeLastYear`, and `hasDividendsOrBuyBacks`.
+  - `currencyCode` is resolved to a `CURRENCY` instrument's `currencyKey` (failing with `MFMsgKey.UNKNOWN_INSTRUMENT_EXCEPTION` if missing).
+  - `lastUpdateTs` is set and `securitymetricsupdated` (`CREATE`) is emitted.
 
 ## Verification
-- *(No automated tests exist yet.)*
+- `SecurityMetricsImportTest` — covers `REQ-MET-01`, `REQ-MET-02` (quarterly TTM, `< 4` quarters annual fallback, annual-newest, skip when no reports), `REQ-MET-03` (overview + historical maps + currency resolution), and `saveSecurityMetricsProcessor` persistence.
 
-## Known Gaps & Bugs Identified
-- **Potential Bug in `AlphavantageHandler` (lines 253, 323, 419):** When `newestQuarterlyDate.isAfter(newestAnnualDate)`, the code filters `quarterlyReports` by `equals(newestAnnualDate)` instead of `newestQuarterlyDate` and calls `.get()` without checking `isPresent()`.
+## Known Gaps & Open Issues
 - **Unimplemented Provider:** `PolygonHandler.importSecurityMetrics` currently throws `UnsupportedOperationException`.
 - **Unused Processor:** `LoadSecurityMetricsProcessorConfig` exists in `events/in` but is not registered in `spring.cloud.function.definition`.
-- **Test Gap:** Add mocked-`WebRequest` tests covering `REQ-MET-01`..`03` before refactoring.
+- **Downstream Spec Pending:** `mfsecuritymetrics` needs its companion spec & fixes for: skip when `new.fiscalEndDate <= existing.fiscalEndDate`, full reset when `new.fiscalEndDate > existing.fiscalEndDate && currency differs`, and merge missing fields when `new.fiscalEndDate > existing.fiscalEndDate && currency matches`.
