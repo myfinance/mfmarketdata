@@ -42,10 +42,20 @@ Raw fundamental data import for equities from Alpha Vantage (`OVERVIEW`, `CASH_F
   - `currencyCode` is resolved to a `CURRENCY` instrument's `currencyKey` (failing with `MFMsgKey.UNKNOWN_INSTRUMENT_EXCEPTION` if missing).
   - `lastUpdateTs` is set and `securitymetricsupdated` (`CREATE`) is emitted.
 
+### REQ-MET-04: UAT Mock Provider Mode (`marketdata.mock.enabled=true`)
+- **Given** `marketdata.mock.enabled=true` (used in `mftest` on Cluster A where live Alpha Vantage access is unavailable)
+- **When** `MockWebRequestImpl` replaces `WebRequestImpl`
+- **Then**:
+  - Any requested symbol receives valid, randomized Alpha Vantage payloads (`OVERVIEW`, `CASH_FLOW`, `INCOME_STATEMENT`, `BALANCE_SHEET`, `TIME_SERIES_WEEKLY`, `FX_DAILY`) and Polygon `prev` payloads.
+  - Quarterly reports contain 4 consecutive quarter-ends ending on the **last quarter-end (`03-31`, `06-30`, `09-30`, or `12-31`) that is `<= LocalDate.now()`**, so `fiscalEndDate` always resolves to the last non-future quarter ultimo.
+  - Annual reports contain 5 prior `12-31` fiscal years so historical FCF/revenue/net-income maps populate cleanly.
+  - Retry delay is configurable via `marketdata.alphavantage.retry-delay-ms` (default `5000`, set to `0` in mock mode).
+
 ## Verification
 - `SecurityMetricsImportTest` — covers `REQ-MET-01`, `REQ-MET-02` (quarterly TTM, `< 4` quarters annual fallback, annual-newest, skip when no reports), `REQ-MET-03` (overview + historical maps + currency resolution), and `saveSecurityMetricsProcessor` persistence.
+- `MockWebRequestImplTest` — covers `REQ-MET-04` (last-ultimo boundary dates across all 4 quarters + full `AlphavantageHandler.importSecurityMetrics` integration with `MockWebRequestImpl`).
 
 ## Known Gaps & Open Issues
 - **Unimplemented Provider:** `PolygonHandler.importSecurityMetrics` currently throws `UnsupportedOperationException`.
 - **Unused Processor:** `LoadSecurityMetricsProcessorConfig` exists in `events/in` but is not registered in `spring.cloud.function.definition`.
-- **Downstream Spec Pending:** `mfsecuritymetrics` needs its companion spec & fixes for: skip when `new.fiscalEndDate <= existing.fiscalEndDate`, full reset when `new.fiscalEndDate > existing.fiscalEndDate && currency differs`, and merge missing fields when `new.fiscalEndDate > existing.fiscalEndDate && currency matches`.
+- **Downstream Spec:** See `../mfsecuritymetrics/specs/security-metrics-validation.md` for date gating (`<= existing` skip), full reset on currency change, and field preservation on newer same-currency reports.

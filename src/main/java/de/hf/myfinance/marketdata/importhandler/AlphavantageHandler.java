@@ -9,6 +9,7 @@ import de.hf.myfinance.restmodel.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -66,15 +67,19 @@ public class AlphavantageHandler implements ImportHandler {
     private final int sleepTimeBeforeRetry;
 
     @Autowired
-    public AlphavantageHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl) {
-        this(webRequest, auditService, dataReaderImpl, SLEEPTIMEBEFORERETRY);
-    }
-
-    public AlphavantageHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl, int sleepTimeBeforeRetry) {
+    public AlphavantageHandler(
+            WebRequest webRequest,
+            AuditService auditService,
+            DataReaderImpl dataReaderImpl,
+            @Value("${marketdata.alphavantage.retry-delay-ms:5000}") int sleepTimeBeforeRetry) {
         this.webRequest = webRequest;
         this.auditService = auditService;
         this.dataReaderImpl = dataReaderImpl;
         this.sleepTimeBeforeRetry = sleepTimeBeforeRetry;
+    }
+
+    public AlphavantageHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl) {
+        this(webRequest, auditService, dataReaderImpl, SLEEPTIMEBEFORERETRY);
     }
 
     public Map<LocalDate, EndOfDayPrice> importPrices(Instrument security) {

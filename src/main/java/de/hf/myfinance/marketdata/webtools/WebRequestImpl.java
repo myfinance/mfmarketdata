@@ -6,7 +6,7 @@ import com.google.gson.reflect.TypeToken;
 import de.hf.framework.exceptions.MFException;
 import de.hf.myfinance.exception.MFMsgKey;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 
 import java.io.BufferedReader;
@@ -16,7 +16,7 @@ import java.net.*;
 import java.util.Map;
 
 @Component("WebRequestImpl")
-@ConditionalOnProperty(name = "marketdata.isTest", havingValue = "false", matchIfMissing = true)
+@ConditionalOnExpression("${marketdata.isTest:false} == false and ${marketdata.mock.enabled:false} == false")
 public class WebRequestImpl implements WebRequest {
 
     @Value("${marketdata.webrequest.useproxy:false}") boolean useProxy;
