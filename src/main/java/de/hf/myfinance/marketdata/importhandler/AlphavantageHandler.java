@@ -30,7 +30,7 @@ public class AlphavantageHandler implements ImportHandler {
     WebRequest webRequest;
     AuditService auditService;
 
-    public static final int MAXRETRYCOUNT = 3;
+    public static final int MAXRETRYCOUNT = 1;
     public static final int SLEEPTIMEBEFORERETRY = 5000; // in milliseconds
 
     public static final String URLPREFIX = "https://www.alphavantage.co/query?function=";
@@ -64,7 +64,7 @@ public class AlphavantageHandler implements ImportHandler {
             + SYMBOL_PREFIX;
 
     private static final Integer NUMBER_OF_INSTRUMENT2IMPORT = 20;
-    private static final Integer NUMBER_OF_INSTRUMENTMETRICS2IMPORT = 5;
+    private static final Integer NUMBER_OF_INSTRUMENTMETRICS2IMPORT = 3;
 
     protected static final String AUDIT_MSG_TYPE = "AlphavantageHandler_Event";
     private final int sleepTimeBeforeRetry;
