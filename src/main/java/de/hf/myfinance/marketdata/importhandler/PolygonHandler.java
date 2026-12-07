@@ -4,9 +4,10 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import de.hf.framework.audit.AuditService;
@@ -31,39 +32,41 @@ public class PolygonHandler implements ImportHandler {
     WebRequest webRequest;
     AuditService auditService;
 
-    // https://api.polygon.io/v2/aggs/ticker/SAP/prev?apiKey=bE0SPbXzJaCmVasf67Y0gdb4fOExSQ4p
-    // https://api.polygon.io/v2/aggs/ticker/C:USDEUR/prev?apiKey=bE0SPbXzJaCmVasf67Y0gdb4fOExSQ4p
-    // https://api.polygon.io/vX/reference/financials?ticker=MSFT&timeframe=ttm&order=asc&limit=10&sort=filing_date&apiKey=bE0SPbXzJaCmVasf67Y0gdb4fOExSQ4p
-
-    public final static String API_KEY = "bE0SPbXzJaCmVasf67Y0gdb4fOExSQ4p"; // Replace with your actual API key
-    public final static String URLPREFIX = "https://api.polygon.io/";
-    public final static String PRICE_PREFIX = "v2/aggs/ticker/";
-
-    public final static String URLPOSTFIX = "apiKey=" + API_KEY;
-
-    public final static String PRICE_URLPOSTFIX = "/prev?" + URLPOSTFIX;
-    public final static String PRICE_URLPREFIX = URLPREFIX + PRICE_PREFIX;
-    public final static String FX_URLPREFIX = PRICE_URLPREFIX + "C:";
-    public final static String FX_URLPOSTFIX = "EUR" + PRICE_URLPOSTFIX;
-    public final static String SECURITYMETRICS_PREFIX = URLPREFIX + "vX/reference/financials?ticker=";
-    public final static String SECURITYMETRICS_URLPOSTFIX = "&timeframe=ttm&order=asc&sort=filing_date&" + URLPOSTFIX;
+    public static final String URLPREFIX = "https://api.polygon.io/";
+    public static final String PRICE_PREFIX = "v2/aggs/ticker/";
+    public static final String PRICE_URLPREFIX = URLPREFIX + PRICE_PREFIX;
+    public static final String FX_URLPREFIX = PRICE_URLPREFIX + "C:";
+    public static final String SECURITYMETRICS_PREFIX = URLPREFIX + "vX/reference/financials?ticker=";
 
     protected static final String AUDIT_MSG_TYPE = "PolygonHandler_Event";
 
-    public PolygonHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl) {
+    private final String apiKey;
+
+    @Autowired
+    public PolygonHandler(
+            WebRequest webRequest,
+            AuditService auditService,
+            DataReaderImpl dataReaderImpl,
+            @Value("${marketdata.polygon.api-key:}") String apiKey) {
         this.webRequest = webRequest;
         this.auditService = auditService;
         this.dataReaderImpl = dataReaderImpl;
+        this.apiKey = apiKey;
+    }
+
+    public PolygonHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl) {
+        this(webRequest, auditService, dataReaderImpl, "");
     }
 
     public Map<LocalDate, EndOfDayPrice> importPrices(Instrument security) {
         final Map<LocalDate, EndOfDayPrice> values = new HashMap<>();
+        String priceUrlPostfix = "/prev?apiKey=" + apiKey;
         InstrumentType securityType = security.getInstrumentType();
         if (securityType.equals(InstrumentType.EQUITY)) {
             var symbols = security.getAdditionalMaps().get(AdditionalMaps.EQUITYSYMBOLS);
             if (symbols != null && !symbols.isEmpty()) {
                 symbols.keySet().forEach(s -> {
-                    String url = PRICE_URLPREFIX + s + PRICE_URLPOSTFIX;
+                    String url = PRICE_URLPREFIX + s + priceUrlPostfix;
                     var currency = symbols.get(s);
                     var prices = getPreviosEndOfDayPrice(url);
                     add2Pricemap(values, currency, prices);
@@ -71,7 +74,7 @@ public class PolygonHandler implements ImportHandler {
             }
         } else if (securityType.equals(InstrumentType.CURRENCY)) {
             String currencyCode = security.getAdditionalProperties().get(AdditionalProperties.CURRENCYCODE);
-            String url = FX_URLPREFIX + currencyCode + FX_URLPOSTFIX;
+            String url = FX_URLPREFIX + currencyCode + "EUR" + priceUrlPostfix;
             var prices = getPreviosEndOfDayPrice(url);
             add2Pricemap(values, Instrument.DEFAULTCURRENCY, prices);
         }

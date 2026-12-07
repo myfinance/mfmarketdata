@@ -45,4 +45,4 @@ Importing end-of-day (EOD) prices from external providers (**Alpha Vantage** and
 ## Known Gaps & Open Issues
 - **Spec vs. Code Discrepancy:** `README.md` states automated imports must *not* overwrite existing non-zero prices, but `MarketDataService.importPrices4Instrument` currently calls `oldPrices.putAll(newPrices)` (which overwrites matching dates). Clarify and align with a unit test before changing.
 - **Missing Tests:** `CURRENCY` FX import, `REQ-IMP-02` selection ordering/limits, `REQ-IMP-04` empty/error response handling, and `LoadNewMarketDataProcessorConfig` routing.
-- **Security Note:** API keys are currently hardcoded in `AlphavantageHandler` and `PolygonHandler`.
+- **Security Note:** Both `PolygonHandler` (`marketdata.polygon.api-key`) and `AlphavantageHandler` (`marketdata.alphavantage.api-key`) receive their API keys from OpenBao `apps/myfinance` (`POLYGON_API_KEY`, `ALPHAVANTAGE_API_KEY`) via `ExternalSecret` — no hardcoded API keys remain in source code.

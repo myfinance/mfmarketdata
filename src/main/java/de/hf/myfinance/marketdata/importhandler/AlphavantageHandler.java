@@ -30,56 +30,61 @@ public class AlphavantageHandler implements ImportHandler {
     WebRequest webRequest;
     AuditService auditService;
 
-    public final static int MAXRETRYCOUNT = 3;
-    public final static int SLEEPTIMEBEFORERETRY = 5000; // in milliseconds
+    public static final int MAXRETRYCOUNT = 3;
+    public static final int SLEEPTIMEBEFORERETRY = 5000; // in milliseconds
 
-    public final static String ALPHAVANTAGE_API_KEY = "Q6RLS6PGB55105EP"; // Replace with your actual API key
-    public final static String URLPREFIX = "https://www.alphavantage.co/query?function=";
-    public final static String SYMBOL_PREFIX = "&symbol=";
+    public static final String URLPREFIX = "https://www.alphavantage.co/query?function=";
+    public static final String SYMBOL_PREFIX = "&symbol=";
+    public static final String APIKEY_PARAM = "&apikey=";
 
-    public final static String EQ_FUNCTION = "TIME_SERIES_WEEKLY";
-    public final static String EQ_URLPREFIX = URLPREFIX + EQ_FUNCTION + SYMBOL_PREFIX;
-    public final static String EQ_URLPOSTFIX = "&apikey=" + ALPHAVANTAGE_API_KEY;
+    public static final String EQ_FUNCTION = "TIME_SERIES_WEEKLY";
+    public static final String EQ_URLPREFIX = URLPREFIX + EQ_FUNCTION + SYMBOL_PREFIX;
 
-    public final static String FX_FUNCTION = "FX_DAILY";
-    public final static String FX_URLPREFIX = URLPREFIX + FX_FUNCTION + "&from_symbol=";
-    public final static String FX_URLPOSTFIX = "&to_symbol=EUR&apikey=" + ALPHAVANTAGE_API_KEY;
+    public static final String FX_FUNCTION = "FX_DAILY";
+    public static final String FX_URLPREFIX = URLPREFIX + FX_FUNCTION + "&from_symbol=";
+    public static final String FX_TO_EUR_PARAM = "&to_symbol=EUR";
 
-    public final static String SECURITYMETRICS_OVERVIEW_FUNCTION = "OVERVIEW";
-    public final static String SECURITYMETRICS_OVERVIEW_URLPREFIX = URLPREFIX + SECURITYMETRICS_OVERVIEW_FUNCTION
+    public static final String SECURITYMETRICS_OVERVIEW_FUNCTION = "OVERVIEW";
+    public static final String SECURITYMETRICS_OVERVIEW_URLPREFIX = URLPREFIX + SECURITYMETRICS_OVERVIEW_FUNCTION
             + SYMBOL_PREFIX;
-    public final static String SECURITYMETRICS_INCOMEVIEW_FUNCTION = "INCOME_STATEMENT";
-    public final static String SECURITYMETRICS_INCOMEVIEW_URLPREFIX = URLPREFIX + SECURITYMETRICS_INCOMEVIEW_FUNCTION
+    public static final String SECURITYMETRICS_INCOMEVIEW_FUNCTION = "INCOME_STATEMENT";
+    public static final String SECURITYMETRICS_INCOMEVIEW_URLPREFIX = URLPREFIX + SECURITYMETRICS_INCOMEVIEW_FUNCTION
             + SYMBOL_PREFIX;
-    public final static String SECURITYMETRICS_BALANCEVIEW_FUNCTION = "BALANCE_SHEET";
-    public final static String SECURITYMETRICS_BALANCEVIEW_URLPREFIX = URLPREFIX + SECURITYMETRICS_BALANCEVIEW_FUNCTION
+    public static final String SECURITYMETRICS_BALANCEVIEW_FUNCTION = "BALANCE_SHEET";
+    public static final String SECURITYMETRICS_BALANCEVIEW_URLPREFIX = URLPREFIX + SECURITYMETRICS_BALANCEVIEW_FUNCTION
             + SYMBOL_PREFIX;
-    public final static String SECURITYMETRICS_CASHFLOWVIEW_FUNCTION = "CASH_FLOW";
-    public final static String SECURITYMETRICS_CASHFLOWVIEW_URLPREFIX = URLPREFIX
+    public static final String SECURITYMETRICS_CASHFLOWVIEW_FUNCTION = "CASH_FLOW";
+    public static final String SECURITYMETRICS_CASHFLOWVIEW_URLPREFIX = URLPREFIX
             + SECURITYMETRICS_CASHFLOWVIEW_FUNCTION
             + SYMBOL_PREFIX;
-    public final static String SECURITYMETRICS_URLPOSTFIX = "&apikey=" + ALPHAVANTAGE_API_KEY;
 
     private static final Integer NUMBER_OF_INSTRUMENT2IMPORT = 20;
     private static final Integer NUMBER_OF_INSTRUMENTMETRICS2IMPORT = 5;
 
     protected static final String AUDIT_MSG_TYPE = "AlphavantageHandler_Event";
     private final int sleepTimeBeforeRetry;
+    private final String apiKey;
 
     @Autowired
     public AlphavantageHandler(
             WebRequest webRequest,
             AuditService auditService,
             DataReaderImpl dataReaderImpl,
-            @Value("${marketdata.alphavantage.retry-delay-ms:5000}") int sleepTimeBeforeRetry) {
+            @Value("${marketdata.alphavantage.retry-delay-ms:5000}") int sleepTimeBeforeRetry,
+            @Value("${marketdata.alphavantage.api-key:}") String apiKey) {
         this.webRequest = webRequest;
         this.auditService = auditService;
         this.dataReaderImpl = dataReaderImpl;
         this.sleepTimeBeforeRetry = sleepTimeBeforeRetry;
+        this.apiKey = apiKey;
+    }
+
+    public AlphavantageHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl, int sleepTimeBeforeRetry) {
+        this(webRequest, auditService, dataReaderImpl, sleepTimeBeforeRetry, "");
     }
 
     public AlphavantageHandler(WebRequest webRequest, AuditService auditService, DataReaderImpl dataReaderImpl) {
-        this(webRequest, auditService, dataReaderImpl, SLEEPTIMEBEFORERETRY);
+        this(webRequest, auditService, dataReaderImpl, SLEEPTIMEBEFORERETRY, "");
     }
 
     public Map<LocalDate, EndOfDayPrice> importPrices(Instrument security) {
@@ -89,7 +94,7 @@ public class AlphavantageHandler implements ImportHandler {
             var symbols = security.getAdditionalMaps().get(AdditionalMaps.EQUITYSYMBOLS);
             if (symbols != null && !symbols.isEmpty()) {
                 symbols.keySet().forEach(s -> {
-                    String url = EQ_URLPREFIX + s + EQ_URLPOSTFIX;
+                    String url = EQ_URLPREFIX + s + APIKEY_PARAM + apiKey;
                     var currency = symbols.get(s);
                     var prices = getTimeSeries("Weekly Time Series", url);
                     add2Pricemap(values, currency, prices);
@@ -97,7 +102,7 @@ public class AlphavantageHandler implements ImportHandler {
             }
         } else if (securityType.equals(InstrumentType.CURRENCY)) {
             String currencyCode = security.getAdditionalProperties().get(AdditionalProperties.CURRENCYCODE);
-            String url = FX_URLPREFIX + currencyCode + FX_URLPOSTFIX;
+            String url = FX_URLPREFIX + currencyCode + FX_TO_EUR_PARAM + APIKEY_PARAM + apiKey;
             var prices = getTimeSeries("Time Series FX (Daily)", url);
             add2Pricemap(values, Instrument.DEFAULTCURRENCY, prices);
         }
@@ -243,7 +248,7 @@ public class AlphavantageHandler implements ImportHandler {
 
     private SecurityMetrics importBalanceView(SecurityMetrics securityMetrics, String symbol) {
         var returnvalue = securityMetrics;
-        String url = SECURITYMETRICS_BALANCEVIEW_URLPREFIX + symbol + SECURITYMETRICS_URLPOSTFIX;
+        String url = SECURITYMETRICS_BALANCEVIEW_URLPREFIX + symbol + APIKEY_PARAM + apiKey;
         Map<String, Object> map = loadData(url);
 
         if (map == null || map.isEmpty()) {
@@ -299,7 +304,7 @@ public class AlphavantageHandler implements ImportHandler {
 
     private SecurityMetrics importCashFlowView(SecurityMetrics securityMetrics, String symbol) {
         var returnvalue = securityMetrics;
-        String url = SECURITYMETRICS_CASHFLOWVIEW_URLPREFIX + symbol + SECURITYMETRICS_URLPOSTFIX;
+        String url = SECURITYMETRICS_CASHFLOWVIEW_URLPREFIX + symbol + APIKEY_PARAM + apiKey;
         Map<String, Object> map = loadData(url);
 
         if (map == null || map.isEmpty()) {
@@ -405,7 +410,7 @@ public class AlphavantageHandler implements ImportHandler {
 
     private SecurityMetrics importIncomeView(SecurityMetrics securityMetrics, String symbol) {
         var returnvalue = securityMetrics;
-        String url = SECURITYMETRICS_INCOMEVIEW_URLPREFIX + symbol + SECURITYMETRICS_URLPOSTFIX;
+        String url = SECURITYMETRICS_INCOMEVIEW_URLPREFIX + symbol + APIKEY_PARAM + apiKey;
         Map<String, Object> map = loadData(url);
 
         if (map == null || map.isEmpty()) {
@@ -542,7 +547,7 @@ public class AlphavantageHandler implements ImportHandler {
 
     private SecurityMetrics importOverview(SecurityMetrics securityMetrics, String symbol) {
         var returnvalue = securityMetrics;
-        String url = SECURITYMETRICS_OVERVIEW_URLPREFIX + symbol + SECURITYMETRICS_URLPOSTFIX;
+        String url = SECURITYMETRICS_OVERVIEW_URLPREFIX + symbol + APIKEY_PARAM + apiKey;
         Map<String, Object> map = loadData(url);
         if (map != null && !map.isEmpty()) {
             if (map.get("Currency") != null) {

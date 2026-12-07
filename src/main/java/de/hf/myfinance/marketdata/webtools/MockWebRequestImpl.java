@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import de.hf.myfinance.marketdata.importhandler.AlphavantageHandler;
 import de.hf.myfinance.marketdata.importhandler.PolygonHandler;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 import java.time.DayOfWeek;
@@ -23,6 +24,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * Activated via {@code marketdata.mock.enabled=true}.
  */
 @Component("MockWebRequestImpl")
+@Primary
 @ConditionalOnProperty(name = "marketdata.mock.enabled", havingValue = "true")
 public class MockWebRequestImpl implements WebRequest {
 

@@ -56,7 +56,7 @@ public class MarketDataServiceTest extends EventProcessorTestBase {
         timeseries.put("2025-04-18",pricemapDay2);
         reply.put("Weekly Time Series", timeseries) ;
 
-        when(webRequestMock.getJsonMapFromUrl(AlphavantageHandler.EQ_URLPREFIX+"DBK"+AlphavantageHandler.EQ_URLPOSTFIX))
+        when(webRequestMock.getJsonMapFromUrl(AlphavantageHandler.EQ_URLPREFIX+"DBK"+AlphavantageHandler.APIKEY_PARAM))
         .thenReturn(reply);
 
         marketDataService.importAllTimeSeries().collectList().block();

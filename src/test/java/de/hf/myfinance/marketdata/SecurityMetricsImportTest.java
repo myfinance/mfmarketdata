@@ -70,7 +70,7 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
         overview.put("RevenueTTM", "999");
         overview.put("Beta", "1.2");
         when(webRequestMock.getJsonMapFromUrl(
-                AlphavantageHandler.SECURITYMETRICS_OVERVIEW_URLPREFIX + symbol + AlphavantageHandler.SECURITYMETRICS_URLPOSTFIX))
+                AlphavantageHandler.SECURITYMETRICS_OVERVIEW_URLPREFIX + symbol + AlphavantageHandler.APIKEY_PARAM))
                 .thenReturn(overview);
     }
 
@@ -116,13 +116,13 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
                              List<Map<String, String>> incAnnual, List<Map<String, String>> incQuarterly,
                              List<Map<String, String>> balAnnual, List<Map<String, String>> balQuarterly) {
         when(webRequestMock.getJsonMapFromUrl(
-                AlphavantageHandler.SECURITYMETRICS_CASHFLOWVIEW_URLPREFIX + symbol + AlphavantageHandler.SECURITYMETRICS_URLPOSTFIX))
+                AlphavantageHandler.SECURITYMETRICS_CASHFLOWVIEW_URLPREFIX + symbol + AlphavantageHandler.APIKEY_PARAM))
                 .thenReturn(Map.of("symbol", symbol, "annualReports", cfAnnual, "quarterlyReports", cfQuarterly));
         when(webRequestMock.getJsonMapFromUrl(
-                AlphavantageHandler.SECURITYMETRICS_INCOMEVIEW_URLPREFIX + symbol + AlphavantageHandler.SECURITYMETRICS_URLPOSTFIX))
+                AlphavantageHandler.SECURITYMETRICS_INCOMEVIEW_URLPREFIX + symbol + AlphavantageHandler.APIKEY_PARAM))
                 .thenReturn(Map.of("symbol", symbol, "annualReports", incAnnual, "quarterlyReports", incQuarterly));
         when(webRequestMock.getJsonMapFromUrl(
-                AlphavantageHandler.SECURITYMETRICS_BALANCEVIEW_URLPREFIX + symbol + AlphavantageHandler.SECURITYMETRICS_URLPOSTFIX))
+                AlphavantageHandler.SECURITYMETRICS_BALANCEVIEW_URLPREFIX + symbol + AlphavantageHandler.APIKEY_PARAM))
                 .thenReturn(Map.of("symbol", symbol, "annualReports", balAnnual, "quarterlyReports", balQuarterly));
     }
 
