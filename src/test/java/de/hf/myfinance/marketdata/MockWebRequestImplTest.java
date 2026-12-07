@@ -15,6 +15,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MockWebRequestImplTest {
@@ -47,13 +48,16 @@ class MockWebRequestImplTest {
         assertEquals("US5949181045@14", metrics.getBusinesskey());
         assertEquals(MockWebRequestImpl.getLastQuarterEnd(LocalDate.now()), metrics.getFiscalEndDate());
         assertEquals("USD", metrics.getCurrencyCode());
-        assertNotNull(metrics.getSector());
         assertTrue(metrics.getRevenue() > 0);
+        assertTrue(metrics.getNetIncome() > 0);
         assertTrue(metrics.getOperatingCashflow() > 0);
         assertTrue(metrics.getCapitalExpenditures() > 0);
         assertTrue(metrics.getTotalAssets() > 0);
         assertTrue(metrics.getTotalEquity() > 0);
         assertTrue(metrics.getSharesOutstanding() > 0);
+        assertTrue(metrics.getDividendPerShare() > 0);
+        assertNull(metrics.getEps());
+        assertNull(metrics.getBeta());
         assertEquals(5, metrics.getHistoricalFreeCashflow().size());
         assertEquals(5, metrics.getHistoricalRevenue().size());
         assertEquals(5, metrics.getHistoricalNetIncome().size());

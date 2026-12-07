@@ -44,8 +44,13 @@ public class AlphavantageHandler implements ImportHandler {
     public static final String FX_URLPREFIX = URLPREFIX + FX_FUNCTION + "&from_symbol=";
     public static final String FX_TO_EUR_PARAM = "&to_symbol=EUR";
 
-    public static final String SECURITYMETRICS_OVERVIEW_FUNCTION = "OVERVIEW";
-    public static final String SECURITYMETRICS_OVERVIEW_URLPREFIX = URLPREFIX + SECURITYMETRICS_OVERVIEW_FUNCTION
+    public static final String SECURITYMETRICS_SHARES_OUTSTANDING_FUNCTION = "SHARES_OUTSTANDING";
+    public static final String SECURITYMETRICS_SHARES_OUTSTANDING_URLPREFIX = URLPREFIX
+            + SECURITYMETRICS_SHARES_OUTSTANDING_FUNCTION
+            + SYMBOL_PREFIX;
+    public static final String SECURITYMETRICS_DIVIDENDS_FUNCTION = "DIVIDENDS";
+    public static final String SECURITYMETRICS_DIVIDENDS_URLPREFIX = URLPREFIX
+            + SECURITYMETRICS_DIVIDENDS_FUNCTION
             + SYMBOL_PREFIX;
     public static final String SECURITYMETRICS_INCOMEVIEW_FUNCTION = "INCOME_STATEMENT";
     public static final String SECURITYMETRICS_INCOMEVIEW_URLPREFIX = URLPREFIX + SECURITYMETRICS_INCOMEVIEW_FUNCTION
@@ -223,9 +228,8 @@ public class AlphavantageHandler implements ImportHandler {
                         .findFirst()
                         .orElseThrow(() -> new IllegalArgumentException(
                                 "No symbol found for security: " + security.getBusinesskey()));
-                // securityMetrics = getMockValues(securityMetrics); // For testing purposes,
-                // remove in production
-                securityMetrics = importOverview(securityMetrics, symbol);
+                securityMetrics = importSharesOutstanding(securityMetrics, symbol);
+                securityMetrics = importDividends(securityMetrics, symbol);
                 securityMetrics = importCashFlowView(securityMetrics, symbol);
                 securityMetrics = importIncomeView(securityMetrics, symbol);
                 securityMetrics = importBalanceView(securityMetrics, symbol);
@@ -233,17 +237,6 @@ public class AlphavantageHandler implements ImportHandler {
         }
 
         return securityMetrics;
-    }
-
-    private SecurityMetrics getMockValues(SecurityMetrics securityMetrics) {
-        var returnvalue = securityMetrics;
-        returnvalue.setCurrencyCode("USD");
-        returnvalue.setFiscalEndDate(LocalDate.now());
-        returnvalue.setRevenue(10000000.0);
-        returnvalue.setEps(5.0);
-        returnvalue.setOperatingCashflow(13445000000.0);
-        returnvalue.setCapitalExpenditures(1685000000.0);
-        return returnvalue;
     }
 
     private SecurityMetrics importBalanceView(SecurityMetrics securityMetrics, String symbol) {
@@ -442,6 +435,7 @@ public class AlphavantageHandler implements ImportHandler {
                 returnvalue.setEbitda(extractAndAggragateValueFromLast4Reports(latest4Reports, "ebitda"));
                 returnvalue.setGrossProfit(extractAndAggragateValueFromLast4Reports(latest4Reports, "grossProfit"));
                 returnvalue.setOperatingIncome(extractAndAggragateValueFromLast4Reports(latest4Reports, "operatingIncome"));
+                returnvalue.setNetIncome(extractAndAggragateValueFromLast4Reports(latest4Reports, "netIncome"));
             }
         } else if (hasAnnual) {
             Optional<Map<String, String>> latestAnnualReport = findReportByDate(annualReports, newestAnnualDate);
@@ -456,6 +450,7 @@ public class AlphavantageHandler implements ImportHandler {
                 returnvalue.setEbitda(extractDoubleValueFromReport(report, "ebitda"));
                 returnvalue.setGrossProfit(extractDoubleValueFromReport(report, "grossProfit"));
                 returnvalue.setOperatingIncome(extractDoubleValueFromReport(report, "operatingIncome"));
+                returnvalue.setNetIncome(extractDoubleValueFromReport(report, "netIncome"));
             }
         }
 
@@ -545,43 +540,87 @@ public class AlphavantageHandler implements ImportHandler {
                 .orElse(LocalDate.MIN);
     }
 
-    private SecurityMetrics importOverview(SecurityMetrics securityMetrics, String symbol) {
-        var returnvalue = securityMetrics;
-        String url = SECURITYMETRICS_OVERVIEW_URLPREFIX + symbol + APIKEY_PARAM + apiKey;
+    private SecurityMetrics importSharesOutstanding(SecurityMetrics securityMetrics, String symbol) {
+        String url = SECURITYMETRICS_SHARES_OUTSTANDING_URLPREFIX + symbol + APIKEY_PARAM + apiKey;
         Map<String, Object> map = loadData(url);
-        if (map != null && !map.isEmpty()) {
-            if (map.get("Currency") != null) {
-                returnvalue.setCurrencyCode(map.get("Currency").toString());
-            }
-            if (map.get("Sector") != null) {
-                returnvalue.setSector(map.get("Sector").toString());
-            }
-            if (map.get("Country") != null) {
-                returnvalue.setCountry(map.get("Country").toString());
-            }
-            returnvalue.setDividendPerShare(extractDoubleValue("DividendPerShare", map));
-            returnvalue.setEps(extractDoubleValue("EPS", map));
-            returnvalue.setSharesOutstanding(extractDoubleValue("SharesOutstanding", map));
-            returnvalue.setRevenue(extractDoubleValue("RevenueTTM", map));
-            returnvalue.setBeta(extractDoubleValue("Beta", map));
+        if (map == null || map.isEmpty()) {
+            return securityMetrics;
         }
-        return returnvalue;
+        List<Map<String, String>> data = (List<Map<String, String>>) map.get("data");
+        if (data == null || data.isEmpty()) {
+            return securityMetrics;
+        }
+        Optional<Map<String, String>> latestEntry = findLatestEntryByDateField(data, "date");
+        if (latestEntry.isPresent()) {
+            Map<String, String> entry = latestEntry.get();
+            Optional<Double> diluted = parseOptionalDouble(entry.get("shares_outstanding_diluted"));
+            Optional<Double> basic = parseOptionalDouble(entry.get("shares_outstanding_basic"));
+            diluted.or(() -> basic).ifPresent(securityMetrics::setSharesOutstanding);
+        }
+        return securityMetrics;
     }
 
-    private Double extractDoubleValue(String property, Map<String, Object> report) {
-        var value = report.get(property);
-        return parseDouble(value);
+    private SecurityMetrics importDividends(SecurityMetrics securityMetrics, String symbol) {
+        String url = SECURITYMETRICS_DIVIDENDS_URLPREFIX + symbol + APIKEY_PARAM + apiKey;
+        Map<String, Object> map = loadData(url);
+        if (map == null || map.isEmpty()) {
+            return securityMetrics;
+        }
+        List<Map<String, String>> data = (List<Map<String, String>>) map.get("data");
+        if (data == null || data.isEmpty()) {
+            securityMetrics.setDividendPerShare(0.0);
+            return securityMetrics;
+        }
+        Optional<Map<String, String>> latestEntry = findLatestEntryByDateField(data, "declaration_date");
+        if (latestEntry.isPresent()) {
+            securityMetrics.setDividendPerShare(extractDoubleValueFromReport(latestEntry.get(), "amount"));
+        } else {
+            securityMetrics.setDividendPerShare(0.0);
+        }
+        return securityMetrics;
+    }
+
+    private Optional<Map<String, String>> findLatestEntryByDateField(List<Map<String, String>> entries, String dateField) {
+        Map<String, String> latestEntry = null;
+        LocalDate latestDate = null;
+        for (Map<String, String> entry : entries) {
+            Optional<LocalDate> parsedDate = parseLocalDate(entry.get(dateField));
+            if (parsedDate.isPresent() && (latestDate == null || parsedDate.get().isAfter(latestDate))) {
+                latestDate = parsedDate.get();
+                latestEntry = entry;
+            }
+        }
+        return Optional.ofNullable(latestEntry);
+    }
+
+    private Optional<LocalDate> parseLocalDate(String value) {
+        if (value == null || value.isBlank() || value.equalsIgnoreCase("none")) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(LocalDate.parse(value));
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
+
+    private Optional<Double> parseOptionalDouble(Object value) {
+        if (value == null) {
+            return Optional.empty();
+        }
+        String str = value.toString().trim();
+        if (str.isEmpty() || str.equalsIgnoreCase("none")) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Double.parseDouble(str));
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
     }
 
     private Double parseDouble(Object value) {
-        try {
-            if (value != null) {
-                return Double.parseDouble(value.toString());
-            }
-        } catch (NumberFormatException e) {
-            return 0.0;
-        }
-        return 0.0;
+        return parseOptionalDouble(value).orElse(0.0);
     }
 
 }

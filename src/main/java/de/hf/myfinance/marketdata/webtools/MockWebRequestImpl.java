@@ -28,9 +28,6 @@ import java.util.concurrent.ThreadLocalRandom;
 @ConditionalOnProperty(name = "marketdata.mock.enabled", havingValue = "true")
 public class MockWebRequestImpl implements WebRequest {
 
-    private static final List<String> SECTORS = List.of(
-            "TECHNOLOGY", "HEALTHCARE", "FINANCIALS", "INDUSTRIALS", "CONSUMER CYCLICAL");
-
     @Override
     public String getRequest(String url) {
         return new Gson().toJson(getJsonMapFromUrl(url));
@@ -51,8 +48,11 @@ public class MockWebRequestImpl implements WebRequest {
 
         LocalDate lastUltimo = getLastQuarterEnd(LocalDate.now());
 
-        if (url.startsWith(AlphavantageHandler.SECURITYMETRICS_OVERVIEW_URLPREFIX)) {
-            return buildOverview(symbol);
+        if (url.startsWith(AlphavantageHandler.SECURITYMETRICS_SHARES_OUTSTANDING_URLPREFIX)) {
+            return buildSharesOutstanding(symbol, lastUltimo);
+        }
+        if (url.startsWith(AlphavantageHandler.SECURITYMETRICS_DIVIDENDS_URLPREFIX)) {
+            return buildDividends(symbol, lastUltimo);
         }
         if (url.startsWith(AlphavantageHandler.SECURITYMETRICS_CASHFLOWVIEW_URLPREFIX)) {
             return buildCashFlow(symbol, lastUltimo);
@@ -120,24 +120,41 @@ public class MockWebRequestImpl implements WebRequest {
         return dates;
     }
 
-    private Map<String, Object> buildOverview(String symbol) {
+    private Map<String, Object> buildSharesOutstanding(String symbol, LocalDate lastUltimo) {
         ThreadLocalRandom rnd = ThreadLocalRandom.current();
-        double eps = round2(rnd.nextDouble(2.0, 15.0));
-        double shares = Math.round(rnd.nextDouble(50_000_000.0, 500_000_000.0));
-        double revenueTtm = Math.round(rnd.nextDouble(2_000_000_000.0, 50_000_000_000.0));
-        double dividend = round2(rnd.nextDouble(0.2, 4.0));
-        double beta = round2(rnd.nextDouble(0.6, 1.6));
-
+        long baseShares = Math.round(rnd.nextDouble(50_000_000.0, 500_000_000.0));
+        List<Map<String, String>> data = new ArrayList<>();
+        for (LocalDate qDate : getLast4QuarterEnds(lastUltimo)) {
+            long shares = Math.round(baseShares * rnd.nextDouble(0.98, 1.02));
+            Map<String, String> entry = new HashMap<>();
+            entry.put("date", qDate.toString());
+            entry.put("shares_outstanding_diluted", String.valueOf(shares));
+            entry.put("shares_outstanding_basic", String.valueOf(shares));
+            data.add(entry);
+        }
         Map<String, Object> map = new HashMap<>();
-        map.put("Symbol", symbol);
-        map.put("Currency", "USD");
-        map.put("Sector", SECTORS.get(rnd.nextInt(SECTORS.size())));
-        map.put("Country", "USA");
-        map.put("DividendPerShare", String.valueOf(dividend));
-        map.put("EPS", String.valueOf(eps));
-        map.put("SharesOutstanding", String.valueOf((long) shares));
-        map.put("RevenueTTM", String.valueOf((long) revenueTtm));
-        map.put("Beta", String.valueOf(beta));
+        map.put("symbol", symbol);
+        map.put("status", "success");
+        map.put("data", data);
+        return map;
+    }
+
+    private Map<String, Object> buildDividends(String symbol, LocalDate lastUltimo) {
+        ThreadLocalRandom rnd = ThreadLocalRandom.current();
+        double amount = round2(rnd.nextDouble(0.2, 4.0));
+        List<Map<String, String>> data = new ArrayList<>();
+        for (LocalDate qDate : getLast4QuarterEnds(lastUltimo)) {
+            Map<String, String> entry = new HashMap<>();
+            entry.put("declaration_date", qDate.minusDays(20).toString());
+            entry.put("ex_dividend_date", qDate.toString());
+            entry.put("record_date", qDate.toString());
+            entry.put("payment_date", qDate.plusDays(30).toString());
+            entry.put("amount", String.valueOf(amount));
+            data.add(entry);
+        }
+        Map<String, Object> map = new HashMap<>();
+        map.put("symbol", symbol);
+        map.put("data", data);
         return map;
     }
 

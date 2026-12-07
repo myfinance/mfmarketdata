@@ -58,20 +58,58 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
         instrumentRepository.save(equity).block();
     }
 
-    private void mockOverview(String symbol) {
-        Map<String, Object> overview = new HashMap<>();
-        overview.put("Symbol", symbol);
-        overview.put("Currency", "USD");
-        overview.put("Sector", "TECHNOLOGY");
-        overview.put("Country", "USA");
-        overview.put("DividendPerShare", "1.0");
-        overview.put("EPS", "6.5");
-        overview.put("SharesOutstanding", "1000");
-        overview.put("RevenueTTM", "999");
-        overview.put("Beta", "1.2");
+    private void mockSharesOutstanding(String symbol, List<Map<String, String>> data) {
+        Map<String, Object> response = new HashMap<>();
+        response.put("symbol", symbol);
+        response.put("status", "success");
+        response.put("data", data);
         when(webRequestMock.getJsonMapFromUrl(
-                AlphavantageHandler.SECURITYMETRICS_OVERVIEW_URLPREFIX + symbol + AlphavantageHandler.APIKEY_PARAM))
-                .thenReturn(overview);
+                AlphavantageHandler.SECURITYMETRICS_SHARES_OUTSTANDING_URLPREFIX + symbol + AlphavantageHandler.APIKEY_PARAM))
+                .thenReturn(response);
+    }
+
+    private void mockDividends(String symbol, List<Map<String, String>> data) {
+        Map<String, Object> response = new HashMap<>();
+        response.put("symbol", symbol);
+        response.put("data", data);
+        when(webRequestMock.getJsonMapFromUrl(
+                AlphavantageHandler.SECURITYMETRICS_DIVIDENDS_URLPREFIX + symbol + AlphavantageHandler.APIKEY_PARAM))
+                .thenReturn(response);
+    }
+
+    private Map<String, String> sharesEntry(String date, String diluted, String basic) {
+        Map<String, String> r = new HashMap<>();
+        r.put("date", date);
+        if (diluted != null) {
+            r.put("shares_outstanding_diluted", diluted);
+        }
+        if (basic != null) {
+            r.put("shares_outstanding_basic", basic);
+        }
+        return r;
+    }
+
+    private Map<String, String> dividendEntry(String declarationDate, String exDividendDate, String amount) {
+        Map<String, String> r = new HashMap<>();
+        if (declarationDate != null) {
+            r.put("declaration_date", declarationDate);
+        }
+        r.put("ex_dividend_date", exDividendDate);
+        r.put("record_date", exDividendDate);
+        r.put("payment_date", exDividendDate);
+        r.put("amount", amount);
+        return r;
+    }
+
+    private void mockDefaultSharesAndDividends(String symbol) {
+        mockSharesOutstanding(symbol, List.of(
+                sharesEntry("2025-03-31", "1050", "1040"),
+                sharesEntry("2025-06-30", "1000", "990"),
+                sharesEntry("2024-12-31", "1100", "1090")));
+        mockDividends(symbol, List.of(
+                dividendEntry("2025-01-15", "2025-02-01", "1.50"),
+                dividendEntry("2025-04-20", "2025-05-01", "1.69"),
+                dividendEntry("None", "2025-08-01", "9.99")));
     }
 
     private Map<String, String> cashflowReport(String date, String ocf, String capex, String div) {
@@ -130,7 +168,7 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
     void importSecurityMetrics_quarterlyTTM_sumsLast4QuartersAndUsesLatestBalanceSheet() {
         seedUsdCurrency();
         seedEquity(EQUITY_KEY, SYMBOL, "ALPHAVANTAGE");
-        mockOverview(SYMBOL);
+        mockDefaultSharesAndDividends(SYMBOL);
 
         var cfAnnual = List.of(
                 cashflowReport("2024-12-31", "400", "100", "50"),
@@ -168,8 +206,12 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
         assertEquals(LocalDate.of(2025, 6, 30), result.getFiscalEndDate());
         assertEquals(USD_KEY, result.getCurrencyKey());
         assertEquals("USD", result.getCurrencyCode());
-        assertEquals("TECHNOLOGY", result.getSector());
-        assertEquals("USA", result.getCountry());
+        assertEquals(1000.0, result.getSharesOutstanding());
+        assertEquals(1.69, result.getDividendPerShare());
+        assertNull(result.getEps());
+        assertNull(result.getBeta());
+        assertNull(result.getSector());
+        assertNull(result.getCountry());
         // Sum of latest 4 quarters (excluding 5th quarter 999)
         assertEquals(420.0, result.getOperatingCashflow());
         assertEquals(90.0, result.getCapitalExpenditures());
@@ -178,6 +220,7 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
         assertEquals(250.0, result.getEbitda());
         assertEquals(540.0, result.getGrossProfit());
         assertEquals(190.0, result.getOperatingIncome());
+        assertEquals(145.0, result.getNetIncome());
         // Point-in-time from newest quarter 2025-06-30
         assertEquals(5500.0, result.getTotalAssets());
         assertEquals(2100.0, result.getTotalLiabilities());
@@ -200,7 +243,7 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
     void importSecurityMetrics_fewerThan4Quarters_fallsBackToLatestAnnual() {
         seedUsdCurrency();
         seedEquity(EQUITY_KEY, SYMBOL, "ALPHAVANTAGE");
-        mockOverview(SYMBOL);
+        mockDefaultSharesAndDividends(SYMBOL);
 
         var cfAnnual = List.of(cashflowReport("2024-12-31", "400", "100", "None"));
         var cfQuarterly = List.of(
@@ -225,15 +268,40 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
         assertEquals(400.0, result.getOperatingCashflow());
         assertEquals(100.0, result.getCapitalExpenditures());
         assertEquals(1000.0, result.getRevenue());
+        assertEquals(150.0, result.getNetIncome());
         assertEquals(5000.0, result.getTotalAssets());
+        assertNull(result.getEps());
         assertEquals(1, getMessages("securitymetricsupdated-out-0").size());
+    }
+
+    @Test
+    void importSecurityMetrics_sharesFallbackToBasicAndEmptyDividendsDefaultsToZero() {
+        seedUsdCurrency();
+        seedEquity(EQUITY_KEY, SYMBOL, "ALPHAVANTAGE");
+        mockSharesOutstanding(SYMBOL, List.of(
+                sharesEntry("2025-06-30", "None", "2500"),
+                sharesEntry("2025-03-31", "2600", "2550")));
+        mockDividends(SYMBOL, List.of());
+
+        var cfAnnual = List.of(cashflowReport("2024-12-31", "400", "100", "None"));
+        var incAnnual = List.of(incomeReport("2024-12-31", "1000", "200", "250", "500", "190", "150"));
+        var balAnnual = List.of(balanceReport("2024-12-31", "5000", "2000", "1000", "500", "100", "3000", "800"));
+        mockReports(SYMBOL, cfAnnual, List.of(), incAnnual, List.of(), balAnnual, List.of());
+
+        SecurityMetrics result = marketDataService.importSecurityMetrics4InstrumentKey(EQUITY_KEY).block();
+
+        assertNotNull(result);
+        assertEquals(2500.0, result.getSharesOutstanding());
+        assertEquals(0.0, result.getDividendPerShare());
+        assertEquals(150.0, result.getNetIncome());
+        assertNull(result.getEps());
     }
 
     @Test
     void importSecurityMetrics_fewerThan4QuartersAndNoAnnual_skipsAndEmitsNothing() {
         seedUsdCurrency();
         seedEquity(EQUITY_KEY, SYMBOL, "ALPHAVANTAGE");
-        mockOverview(SYMBOL);
+        mockDefaultSharesAndDividends(SYMBOL);
 
         var cfQuarterly = List.of(
                 cashflowReport("2025-06-30", "120", "30", "None"),
@@ -256,7 +324,7 @@ public class SecurityMetricsImportTest extends EventProcessorTestBase {
         seedUsdCurrency();
         seedEquity(EQUITY_KEY, SYMBOL, "ALPHAVANTAGE");
         seedEquity("DE0007164600@14", "SAP", "MANUAL"); // must be filtered out
-        mockOverview(SYMBOL);
+        mockDefaultSharesAndDividends(SYMBOL);
 
         var cfAnnual = List.of(cashflowReport("2024-12-31", "400", "100", "None"));
         var incAnnual = List.of(incomeReport("2024-12-31", "1000", "200", "250", "500", "190", "150"));
